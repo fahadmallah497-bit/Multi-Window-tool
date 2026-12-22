@@ -1,0 +1,88 @@
+name: NINJA DEVICE TOOLKIT - Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Requirements
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download Official Google Platform Tools
+        shell: pwsh
+        run: |
+          $url = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip"
+
+          Invoke-WebRequest `
+            -Uri $url `
+            -OutFile "$env:RUNNER_TEMP\platform-tools.zip"
+
+          Expand-Archive `
+            -Path "$env:RUNNER_TEMP\platform-tools.zip" `
+            -DestinationPath "$env:RUNNER_TEMP\android-sdk" `
+            -Force
+
+          if (!(Test-Path "$env:RUNNER_TEMP\android-sdk\platform-tools\adb.exe")) {
+            throw "ADB download failed"
+          }
+
+      - name: Build Windows EXE
+        shell: pwsh
+        run: |
+          $iconArgs = @()
+
+          if (Test-Path "assets\app_icon.ico") {
+            $iconArgs = @("--icon", "assets\app_icon.ico")
+          }
+
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name "NinjaDeviceToolkit" `
+            --add-data "assets;assets" `
+            @iconArgs app.py
+
+      - name: Package Platform Tools
+        shell: pwsh
+        run: |
+          Copy-Item `
+            "$env:RUNNER_TEMP\android-sdk\platform-tools" `
+            "dist\platform-tools" `
+            -Recurse -Force
+
+          Compress-Archive `
+            -Path "dist\NinjaDeviceToolkit.exe", "dist\platform-tools" `
+            -DestinationPath "NinjaDeviceToolkit-Windows-x64.zip" `
+            -Force
+
+      - name: Upload EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NINJA-DEVICE-TOOLKIT-WINDOWS
+          path: NinjaDeviceToolkit-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: NinjaDeviceToolkit-Windows-x64.zip
